@@ -10,11 +10,12 @@ import { Dialog } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination } from "@/components/ui/pagination";
 import { api, ApiError } from "@/lib/api";
-import type { ApiKey } from "@/lib/types";
+import type { ApiKey, ApiKeyScope } from "@/lib/types";
 import { useTranslation } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/locale";
 
 const PAGE_SIZE = 15;
+const SCOPES: ApiKeyScope[] = ["upload", "read"];
 const DATETIME_LOCALES: Record<Locale, string> = { de: "de-DE", en: "en-US" };
 
 function formatDateTime(value: string | null, locale: Locale) {
@@ -106,6 +107,8 @@ export function ApiKeyManagement() {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-foreground">{key.name}</p>
                 <p className="text-xs text-muted">
+                  {key.scopes.map((scope) => t(`apiKeyManagement.scope.${scope}`)).join(", ")}
+                  {" · "}
                   {key.revokedAt
                     ? t("apiKeyManagement.revokedOn", { date: formatDateTime(key.revokedAt, locale) })
                     : t("apiKeyManagement.lastUsed", { date: formatDateTime(key.lastUsedAt, locale) })}
@@ -151,6 +154,7 @@ export function ApiKeyManagement() {
 
 function CreateApiKeyDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
   const [name, setName] = useState("");
+  const [scopes, setScopes] = useState<ApiKeyScope[]>(["upload"]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -159,6 +163,7 @@ function CreateApiKeyDialog({ open, onClose, onCreated }: { open: boolean; onClo
 
   function handleClose() {
     setName("");
+    setScopes(["upload"]);
     setCreatedKey(null);
     setCopied(false);
     setError(null);
@@ -170,7 +175,7 @@ function CreateApiKeyDialog({ open, onClose, onCreated }: { open: boolean; onClo
     setSaving(true);
     setError(null);
     try {
-      const res = await api.post<{ apiKey: { key: string } }>("/api/api-keys", { name });
+      const res = await api.post<{ apiKey: { key: string } }>("/api/api-keys", { name, scopes });
       setCreatedKey(res.apiKey.key);
       onCreated();
     } catch (err) {
@@ -216,8 +221,27 @@ function CreateApiKeyDialog({ open, onClose, onCreated }: { open: boolean; onClo
               placeholder={t("apiKeyManagement.namePlaceholder")}
             />
           </div>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1.5 text-xs font-medium text-muted">{t("apiKeyManagement.permissions")}</legend>
+            {SCOPES.map((scope) => (
+              <label key={scope} className="flex items-start gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={scopes.includes(scope)}
+                  onChange={(e) =>
+                    setScopes((prev) => (e.target.checked ? [...prev, scope] : prev.filter((s) => s !== scope)))
+                  }
+                  className="mt-0.5 h-3.5 w-3.5 rounded border-border accent-accent"
+                />
+                <span>
+                  {t(`apiKeyManagement.scope.${scope}`)}
+                  <span className="block text-xs text-muted">{t(`apiKeyManagement.scopeHint.${scope}`)}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
           {error && <p className="text-sm text-danger">{error}</p>}
-          <Button type="submit" disabled={saving} className="mt-1">
+          <Button type="submit" disabled={saving || scopes.length === 0} className="mt-1">
             {saving ? t("apiKeyManagement.creating") : t("apiKeyManagement.createKey")}
           </Button>
         </form>

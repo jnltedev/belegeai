@@ -172,6 +172,29 @@ and each can be tested from there. SMTP is also what sends invitations and
 password resets - but it is optional: with no mail server configured, the
 admin area shows the one-time link directly so it can be passed on by hand.
 
+## REST API
+
+Scripts, accounting software or a chat assistant can upload, search and
+download documents. Create a key in the admin area and pick what it may do:
+"Upload", "Search and download", or both. Existing keys stay upload-only.
+
+| Request | Permission | What it does |
+| --- | --- | --- |
+| `POST /api/v1/documents` | upload | File a document (multipart field `file`). It waits in the import queue. |
+| `GET /api/v1/documents?q=...` | read | Search recognized text, title and sender. Also filters by `type`, `tag`, `sender`, `addedFrom` and `addedTo`. |
+| `GET /api/v1/documents/<id>` | read | Metadata plus the full recognized text. |
+| `GET /api/v1/documents/<id>/file` | read | Download the original file. |
+
+```bash
+curl -G https://belege.example.com/api/v1/documents \
+  -H "Authorization: Bearer $BELEGEAI_KEY" \
+  --data-urlencode "q=telekom rechnung"
+```
+
+Reading only covers confirmed documents. A key with read access sees the
+whole archive, so treat it like a password. The full reference is in the
+admin area under API documentation.
+
 ## iOS app
 
 A native iPhone client is **in planning and arriving soon** as an additional

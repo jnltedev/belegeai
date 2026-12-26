@@ -1,11 +1,17 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { apiKeys } from "../../db/schema/index.js";
+import { API_KEY_SCOPES, apiKeys } from "../../db/schema/index.js";
 import { currentUser } from "../../lib/auth-guard.js";
 import { generateApiKey, hashApiKey } from "../../lib/api-keys.js";
 
 const createBody = z.object({
   name: z.string().min(1).max(100),
+  // Optional so a client that predates scopes keeps creating upload keys.
+  scopes: z
+    .array(z.enum(API_KEY_SCOPES))
+    .min(1)
+    .default(["upload"])
+    .transform((scopes) => [...new Set(scopes)]),
 });
 
 export default async function createApiKeyRoute(fastify: FastifyInstance) {
@@ -20,7 +26,12 @@ export default async function createApiKeyRoute(fastify: FastifyInstance) {
 
     const [created] = await fastify.db
       .insert(apiKeys)
-      .values({ name: parsed.data.name, keyHash: hashApiKey(key), createdBy: user.id })
+      .values({
+        name: parsed.data.name,
+        scopes: parsed.data.scopes,
+        keyHash: hashApiKey(key),
+        createdBy: user.id,
+      })
       .returning();
 
     const { keyHash: _keyHash, ...rest } = created;

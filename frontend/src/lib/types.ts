@@ -108,9 +108,12 @@ export interface AdminStats {
   topTags: { name: string; color: string; count: number }[];
 }
 
+export type ApiKeyScope = "upload" | "read";
+
 export interface ApiKey {
   id: string;
   name: string;
+  scopes: ApiKeyScope[];
   createdBy: string;
   createdAt: string;
   lastUsedAt: string | null;

@@ -53,5 +53,7 @@ Out of scope, though still worth telling us about informally:
   bot token, Discord webhook, IMAP password) are encrypted with
   `SETTINGS_ENCRYPTION_KEY`. Passwords and API keys are hashed one way and
   never decrypted.
+- API keys carry scopes. An `upload` key cannot read anything; a `read` key
+  can read every confirmed document in the archive.
 - There is no per-user document scoping. Every signed-in account can read
   and edit the whole archive by design.

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { documents } from "../../db/schema/index.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { resolveMimetype } from "../../lib/resolve-mimetype.js";
-import { extensionForMimetype, sanitizeFilename } from "../../lib/mimetype-extension.js";
+import { attachmentDisposition } from "../../lib/mimetype-extension.js";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 const querySchema = z.object({ download: z.coerce.boolean().optional() });
@@ -29,11 +29,7 @@ export default async function fileRoute(fastify: FastifyInstance) {
     reply.header("Content-Type", mimetype);
 
     if (query.success && query.data.download) {
-      const filename = `${sanitizeFilename(doc.title)}.${extensionForMimetype(mimetype)}`;
-      reply.header(
-        "Content-Disposition",
-        `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
-      );
+      reply.header("Content-Disposition", attachmentDisposition(doc.title, mimetype));
     } else {
       reply.header("Content-Disposition", `inline; filename="${doc.fileKey}"`);
     }

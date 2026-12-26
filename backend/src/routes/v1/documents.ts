@@ -1,17 +1,82 @@
 import type { FastifyInstance } from "fastify";
-import { BadRequestError } from "../../lib/errors.js";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { z } from "zod";
+import { documents, documentTags, documentTypes, tags } from "../../db/schema/index.js";
+import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { requireApiKey } from "../../lib/api-auth-guard.js";
+import { buildDocumentSearch } from "../../lib/document-search.js";
 import { ingestFile } from "../../lib/ingest.js";
+import { attachmentDisposition } from "../../lib/mimetype-extension.js";
+import { resolveMimetype } from "../../lib/resolve-mimetype.js";
 
-// Deliberately minimal: file upload only, no admin/management surface (see
-// Phase 4 spec - "Scope minimal halten"). Auto-creates the document(s) with
-// review_status="pending"; a human confirms/discards later via the Import-
-// Warteschlange, same as an IMAP-ingested document.
+const READ_RATE_LIMIT = { max: 120, timeWindow: "1 minute" };
+
+const paramsSchema = z.object({ id: z.string().uuid() });
+
+// Filters take names rather than ids: an external caller, a chat assistant in
+// particular, knows "Rechnung" and "Telekom" but has no way to look up ids.
+//
+// Strict, and rejected with a 400 instead of falling back to defaults like the
+// internal list does. A misspelt filter that is silently ignored returns the
+// whole archive as if it were the answer.
+const searchSchema = z
+  .object({
+    q: z.string().trim().min(1).max(200).optional(),
+    type: z.string().min(1).optional(),
+    // Repeatable, a document must carry all of them. Not comma-separated,
+    // because a tag name may itself contain a comma.
+    tag: z
+      .union([z.string().min(1), z.array(z.string().min(1)).max(20)])
+      .transform((value) => (Array.isArray(value) ? value : [value]))
+      .optional(),
+    sender: z.string().min(1).optional(),
+    addedFrom: z.string().date().optional(),
+    addedTo: z.string().date().optional(),
+    page: z.coerce.number().int().min(1).max(100_000).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
+
+function parseId(params: unknown): string {
+  const parsed = paramsSchema.safeParse(params);
+  if (!parsed.success) throw new BadRequestError("Invalid document id");
+  return parsed.data.id;
+}
+
+// An explicit list of what leaves the instance, so a column added to the
+// table later does not become public API by accident.
+function toPublicDocument(doc: {
+  id: string;
+  title: string;
+  metadata: Record<string, unknown>;
+  mimetype: string | null;
+  fileSizeBytes: number | null;
+  createdAt: Date;
+  documentType: { name: string } | null;
+  documentTags: { tag: { name: string } }[];
+}) {
+  return {
+    id: doc.id,
+    title: doc.title,
+    documentType: doc.documentType?.name ?? null,
+    tags: doc.documentTags.map((dt) => dt.tag.name),
+    metadata: doc.metadata,
+    mimetype: doc.mimetype,
+    fileSizeBytes: doc.fileSizeBytes,
+    createdAt: doc.createdAt,
+  };
+}
+
+// Upload, search and download, no admin/management surface. Uploads are
+// created with review_status="pending" and a human confirms them via the
+// Import-Warteschlange, same as an IMAP-ingested document. Reading only ever
+// reaches confirmed documents, so an unchecked AI guess is never handed out as
+// if it were part of the archive.
 export default async function v1DocumentsRoute(fastify: FastifyInstance) {
   fastify.post(
     "/documents",
     {
-      onRequest: requireApiKey,
+      onRequest: requireApiKey("upload"),
       config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
     },
     async (request, reply) => {
@@ -26,6 +91,137 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
         document: { id: document.id, title: document.title, reviewStatus: document.reviewStatus },
         attachments: attachments.map((a) => ({ id: a.id, title: a.title, reviewStatus: a.reviewStatus })),
       });
+    },
+  );
+
+  fastify.get(
+    "/documents",
+    { onRequest: requireApiKey("read"), config: { rateLimit: READ_RATE_LIMIT } },
+    async (request, reply) => {
+      const parsed = searchSchema.safeParse(request.query);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        throw new BadRequestError([issue.path.join("."), issue.message].filter(Boolean).join(": "));
+      }
+      const params = parsed.data;
+      const { page, pageSize } = params;
+      const empty = { documents: [], total: 0, page, pageSize };
+
+      const conditions = [eq(documents.reviewStatus, "confirmed")];
+
+      // Types and tags are resolved to ids up front instead of in a subquery:
+      // drizzle's relational queries rewrite every column in `where` to the
+      // root table's alias, which breaks references to any other table.
+      if (params.type) {
+        const types = await fastify.db
+          .select({ id: documentTypes.id })
+          .from(documentTypes)
+          .where(sql`lower(${documentTypes.name}) = lower(${params.type})`);
+        if (types.length === 0) return reply.send(empty);
+        conditions.push(
+          inArray(
+            documents.documentTypeId,
+            types.map((t) => t.id),
+          ),
+        );
+      }
+
+      for (const name of params.tag ?? []) {
+        const rows = await fastify.db
+          .select({ documentId: documentTags.documentId })
+          .from(documentTags)
+          .innerJoin(tags, eq(tags.id, documentTags.tagId))
+          .where(sql`lower(${tags.name}) = lower(${name})`);
+        if (rows.length === 0) return reply.send(empty);
+        conditions.push(
+          inArray(
+            documents.id,
+            rows.map((r) => r.documentId),
+          ),
+        );
+      }
+
+      if (params.sender) {
+        conditions.push(sql`strpos(lower(${documents.metadata}->>'sender'), lower(${params.sender})) > 0`);
+      }
+      if (params.addedFrom) conditions.push(gte(documents.createdAt, new Date(params.addedFrom)));
+      if (params.addedTo) {
+        // Exclusive bound at the start of the next day, so the end date itself
+        // is fully included.
+        const end = new Date(params.addedTo);
+        end.setUTCDate(end.getUTCDate() + 1);
+        conditions.push(lt(documents.createdAt, end));
+      }
+
+      const search = params.q ? buildDocumentSearch(params.q) : null;
+      if (search) conditions.push(search.where);
+      const where = and(...conditions);
+
+      const [{ count }] = await fastify.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(documents)
+        .where(where);
+
+      const rows = await fastify.db.query.documents.findMany({
+        // Without the full text, which can be long: the detail route has it.
+        columns: { id: true, title: true, metadata: true, mimetype: true, fileSizeBytes: true, createdAt: true },
+        where,
+        // The id breaks ties, otherwise equally ranked documents could repeat
+        // or go missing between pages.
+        orderBy: [...(search?.orderBy ?? []), desc(documents.createdAt), desc(documents.id)],
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        with: { documentType: true, documentTags: { with: { tag: true } } },
+      });
+
+      return reply.send({ documents: rows.map(toPublicDocument), total: count, page, pageSize });
+    },
+  );
+
+  fastify.get(
+    "/documents/:id",
+    { onRequest: requireApiKey("read"), config: { rateLimit: READ_RATE_LIMIT } },
+    async (request, reply) => {
+      const doc = await fastify.db.query.documents.findFirst({
+        where: and(eq(documents.id, parseId(request.params)), eq(documents.reviewStatus, "confirmed")),
+        with: {
+          documentType: true,
+          documentTags: { with: { tag: true } },
+          children: {
+            columns: { id: true, title: true },
+            where: (child, { eq: eqOp }) => eqOp(child.reviewStatus, "confirmed"),
+          },
+        },
+      });
+      if (!doc) throw new NotFoundError("Document not found");
+
+      const mimetype = await resolveMimetype(fastify, doc);
+      return reply.send({
+        document: {
+          ...toPublicDocument({ ...doc, mimetype }),
+          text: doc.ocrText,
+          attachments: doc.children.map((child) => ({ id: child.id, title: child.title })),
+        },
+      });
+    },
+  );
+
+  fastify.get(
+    "/documents/:id/file",
+    { onRequest: requireApiKey("read"), config: { rateLimit: READ_RATE_LIMIT } },
+    async (request, reply) => {
+      const doc = await fastify.db.query.documents.findFirst({
+        where: and(eq(documents.id, parseId(request.params)), eq(documents.reviewStatus, "confirmed")),
+      });
+      if (!doc) throw new NotFoundError("Document not found");
+
+      const mimetype = await resolveMimetype(fastify, doc);
+      const stream = await fastify.storage.getObjectStream(doc.fileKey);
+      return reply
+        .header("Content-Type", mimetype)
+        .header("Content-Disposition", attachmentDisposition(doc.title, mimetype))
+        .header("Cache-Control", "private, no-store")
+        .send(stream);
     },
   );
 }
