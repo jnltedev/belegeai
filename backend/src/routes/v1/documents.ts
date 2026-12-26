@@ -74,8 +74,22 @@ function toPublicDocument(doc: {
   };
 }
 
-function toUploadResult(doc: { id: string; title: string; reviewStatus: string; passwordProtected: boolean }) {
-  return { id: doc.id, title: doc.title, reviewStatus: doc.reviewStatus, passwordProtected: doc.passwordProtected };
+function toUploadResult(doc: {
+  id: string;
+  title: string;
+  reviewStatus: string;
+  passwordProtected: boolean;
+  duplicateOfDocumentId: string | null;
+}) {
+  return {
+    id: doc.id,
+    title: doc.title,
+    reviewStatus: doc.reviewStatus,
+    passwordProtected: doc.passwordProtected,
+    // Lets a client say "that one is already there" instead of reporting a
+    // fresh upload. Filed all the same, a human decides in the queue.
+    duplicateOf: doc.duplicateOfDocumentId,
+  };
 }
 
 // Upload, search and download, no admin/management surface. Uploads are

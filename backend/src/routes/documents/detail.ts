@@ -20,6 +20,7 @@ export default async function detailRoute(fastify: FastifyInstance) {
         documentTags: { with: { tag: true } },
         documentType: true,
         parent: { columns: { id: true, title: true } },
+        duplicateOf: { columns: { id: true, title: true, reviewStatus: true } },
         // Only confirmed children - an unconfirmed attachment hasn't been
         // reviewed yet and shouldn't be reachable as if it were already
         // part of the archive, just because its email container happens to

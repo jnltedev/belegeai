@@ -180,7 +180,7 @@ download documents. Create a key in the admin area and pick what it may do:
 
 | Request | Permission | What it does |
 | --- | --- | --- |
-| `POST /api/v1/documents` | upload | File a document (multipart field `file`). It waits in the import queue. |
+| `POST /api/v1/documents` | upload | File a document (multipart field `file`). It waits in the import queue, titled by sender, date and amount once they are recognized. `duplicateOf` names an existing document that looks the same. |
 | `GET /api/v1/documents?q=...` | read | Search recognized text, title and sender. Also filters by `type`, `tag`, `sender`, `addedFrom` and `addedTo`. Newest document date first, or best match first with `sort=relevance`. |
 | `GET /api/v1/documents/<id>` | read | Metadata plus the full recognized text. |
 | `GET /api/v1/documents/<id>/file` | read | Download the original file. |

@@ -42,6 +42,11 @@ export const documentsRelations = relations(documents, ({ one, many }) => ({
     relationName: "documentParent",
   }),
   children: many(documents, { relationName: "documentParent" }),
+  duplicateOf: one(documents, {
+    fields: [documents.duplicateOfDocumentId],
+    references: [documents.id],
+    relationName: "documentDuplicate",
+  }),
   apiKey: one(apiKeys, {
     fields: [documents.apiKeyId],
     references: [apiKeys.id],

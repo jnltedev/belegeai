@@ -153,6 +153,19 @@ export function ReviewPanel({ documentId }: { documentId: string }) {
 
       {error && <p className="mt-3 text-sm text-danger">{error}</p>}
 
+      {doc.duplicateOf && (
+        <p className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm text-foreground">
+          {t("reviewPanel.duplicateBefore")}{" "}
+          <Link
+            href={doc.duplicateOf.reviewStatus === "pending" ? `/import-queue/${doc.duplicateOf.id}` : `/documents/${doc.duplicateOf.id}`}
+            className="font-medium text-accent hover:underline"
+          >
+            {doc.duplicateOf.title}
+          </Link>
+          {t("reviewPanel.duplicateAfter")}
+        </p>
+      )}
+
       <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="h-[75vh] overflow-hidden">
           <DocumentPreview

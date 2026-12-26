@@ -155,6 +155,20 @@
       "when": 1798286972347,
       "tag": "0021_password_protected",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798292522746,
+      "tag": "0022_duplicate_of",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798292551735,
+      "tag": "0023_normalize_amounts",
+      "breakpoints": true
     }
   ]
 }

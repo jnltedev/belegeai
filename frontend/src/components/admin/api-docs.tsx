@@ -28,9 +28,10 @@ const CURL_EXAMPLE = `curl -X POST https://<deine-domain>/api/v1/documents \\
 const RESPONSE_EXAMPLE = `{
   "document": {
     "id": "5f2c...",
-    "title": "rechnung",
+    "title": "Telekom Deutschland GmbH, 03.08.2026, 49,94 EUR",
     "reviewStatus": "pending",
-    "passwordProtected": false
+    "passwordProtected": false,
+    "duplicateOf": null
   },
   "attachments": []
 }`;
@@ -106,6 +107,7 @@ export function ApiDocs({ locale }: { locale: Locale }) {
         <CodeBlock>{CURL_EXAMPLE}</CodeBlock>
         <p className="mt-1">{t("apiDocs.upload.successResponse")}</p>
         <CodeBlock>{RESPONSE_EXAMPLE}</CodeBlock>
+        <p className="mt-1">{t("apiDocs.upload.duplicate")}</p>
       </Section>
 
       <Section title={t("apiDocs.search.title")}>

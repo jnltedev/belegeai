@@ -67,6 +67,14 @@ export function QueueTable({ documents }: { documents: QueueDocument[] }) {
                         </span>
                         <FileTypeBadge mimetype={doc.mimetype} />
                         {doc.passwordProtected && <PasswordBadge />}
+                        {doc.duplicateOf && (
+                          <span
+                            title={t("queueTable.duplicateOf", { title: doc.duplicateOf.title })}
+                            className="inline-flex shrink-0 items-center rounded border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground"
+                          >
+                            {t("queueTable.duplicate")}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>

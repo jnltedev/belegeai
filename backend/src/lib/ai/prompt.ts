@@ -1,5 +1,6 @@
 import { Type, type Schema } from "@google/genai";
 import type { DocumentTypeFieldOption, DocumentTypeOption } from "./types.js";
+import { normalizeAmount } from "../amounts.js";
 
 const UNKNOWN_TYPE_NAME = "Unbekannt";
 
@@ -94,7 +95,12 @@ export function extractFieldValues(
       const amount = rawFields[field.key];
       const currency = rawFields[`${field.key}_currency`];
       if (typeof amount === "string" && amount.trim().length > 0) {
-        values[field.key] = { amount, currency: typeof currency === "string" ? currency : null };
+        // The prompt asks for a point as the decimal mark, and models still
+        // answer the way the receipt is printed often enough.
+        values[field.key] = {
+          amount: normalizeAmount(amount) ?? amount.trim(),
+          currency: typeof currency === "string" && currency.trim() ? currency.trim().toUpperCase() : null,
+        };
       }
     } else {
       const value = rawFields[field.key];

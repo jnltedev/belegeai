@@ -49,6 +49,12 @@ export const documents = pgTable("documents", {
   parentDocumentId: uuid("parent_document_id").references((): AnyPgColumn => documents.id, {
     onDelete: "cascade",
   }),
+  // Set while a document waits for review and looks like one that is already
+  // there, see lib/duplicates.ts. A hint for the reviewer and nothing more:
+  // confirming clears it, and deleting the older document empties it.
+  duplicateOfDocumentId: uuid("duplicate_of_document_id").references((): AnyPgColumn => documents.id, {
+    onDelete: "set null",
+  }),
   // Null for IMAP/API-ingested documents - nobody with a session uploaded them.
   // Null once the account is gone: this records who filed the document, not
   // who owns it. The archive is shared, so removing a colleague must leave

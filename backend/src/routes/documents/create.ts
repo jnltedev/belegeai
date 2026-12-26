@@ -5,6 +5,7 @@ import { currentUser } from "../../lib/auth-guard.js";
 import { ensureSenderFromMetadata } from "../../lib/senders.js";
 import { generateAndStoreEmbedding } from "../../lib/embeddings.js";
 import { isPasswordProtectedPdf } from "../../lib/pdf-encryption.js";
+import { normalizeMetadataAmounts } from "../../lib/amounts.js";
 
 const aiSuggestionSchema = z
   .object({
@@ -46,6 +47,7 @@ export default async function createRoute(fastify: FastifyInstance) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     const { tagIds, aiSuggestion, reviewStatus, ...values } = parsed.data;
+    values.metadata = normalizeMetadataAmounts(values.metadata);
     const user = currentUser(request);
     const pending = reviewStatus === "pending";
 

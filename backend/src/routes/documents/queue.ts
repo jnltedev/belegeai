@@ -33,6 +33,7 @@ export default async function queueRoute(fastify: FastifyInstance) {
         documentType: true,
         parent: { columns: { id: true, title: true, metadata: true } },
         apiKey: { columns: { id: true, name: true } },
+        duplicateOf: { columns: { id: true, title: true, reviewStatus: true } },
       },
     });
 

@@ -11,6 +11,8 @@ import { isPasswordProtectedPdf } from "./pdf-encryption.js";
 import { extractPdfText } from "./pdf-text.js";
 import { sha256Hex } from "./hash.js";
 import { BadRequestError } from "./errors.js";
+import { titleFromMetadata } from "./titles.js";
+import { findDuplicate } from "./duplicates.js";
 
 interface AvailableType {
   id: string;
@@ -438,6 +440,8 @@ async function createPendingDocument(
   const documentTypeId = resolveDocumentTypeId(opts.types, opts.raw);
   const metadata = metadataFromSuggestion(opts.types, documentTypeId, opts.raw);
   const tagIds = await resolveTagIds(fastify, opts.raw?.suggestedTags ?? []);
+  const fields = opts.types.find((t) => t.id === documentTypeId)?.fields ?? [];
+  const duplicateOfDocumentId = await findDuplicate(fastify.db, { fileKey: opts.fileKey, documentTypeId, metadata, fields });
   // Deliberately NOT ensureSenderFromMetadata here: this document is still
   // "pending" review, and the AI-suggested sender is just that - a
   // suggestion. Auto-creating it immediately as its own sender entity would
@@ -450,9 +454,12 @@ async function createPendingDocument(
     const [created] = await tx
       .insert(documents)
       .values({
-        title: opts.title,
+        // Nobody is asked for a title on this path, so the file name is only
+        // the fallback for a document that could not be read.
+        title: titleFromMetadata(fields, metadata, fastify.env.DEFAULT_LANGUAGE) ?? opts.title,
         documentTypeId,
         metadata,
+        duplicateOfDocumentId,
         fileKey: opts.fileKey,
         mimetype: opts.mimetype,
         fileSizeBytes: opts.sizeBytes,

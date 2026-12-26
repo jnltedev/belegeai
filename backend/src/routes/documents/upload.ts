@@ -5,6 +5,7 @@ import { parseEmail, isEmailMimetype } from "../../lib/email-ingest/index.js";
 import { ingestFile, MAX_EMAIL_DEPTH } from "../../lib/ingest.js";
 import { isPasswordProtectedPdf } from "../../lib/pdf-encryption.js";
 import { currentUser } from "../../lib/auth-guard.js";
+import { titleFromMetadata } from "../../lib/titles.js";
 import { DOCUMENT_MIME_TYPES } from "../../plugins/minio.js";
 import { documentTypes as documentTypesTable, senders, type DocumentTypeField } from "../../db/schema/index.js";
 
@@ -65,6 +66,12 @@ function resolveSuggestion(
   };
 }
 
+/// The title the form starts with, in the language of whoever uploads.
+function suggestedTitle(types: AvailableType[], suggestion: UploadSuggestion | null, language: "de" | "en"): string | undefined {
+  const fields = types.find((t) => t.id === suggestion?.documentTypeId)?.fields;
+  return (fields && suggestion && titleFromMetadata(fields, suggestion.fieldValues, language)) || undefined;
+}
+
 async function extractSuggestion(
   fastify: FastifyInstance,
   buffer: Buffer,
@@ -117,6 +124,7 @@ async function processEmailAttachments(
   /// re-attaches the same invoice at every hop, and without this the same
   /// bytes would come back as several separate documents to fill in.
   seen: Set<string>,
+  language: "de" | "en",
 ): Promise<UploadResult[]> {
   const results: UploadResult[] = [];
 
@@ -149,6 +157,7 @@ async function processEmailAttachments(
               emailTypeId,
               depth + 1,
               seen,
+              language,
             );
 
       results.push({
@@ -180,6 +189,7 @@ async function processEmailAttachments(
       sizeBytes: stored.sizeBytes,
       mimetype: stored.mimetype,
       suggestion: resolveSuggestion(types, raw),
+      suggestedTitle: suggestedTitle(types, resolveSuggestion(types, raw), language),
       passwordProtected,
     });
   }
@@ -198,6 +208,7 @@ export default async function uploadRoute(fastify: FastifyInstance) {
     // waiting for one. See AiProvider.prefersBackgroundExtraction.
     const defer = fastify.ai.prefersBackgroundExtraction;
     const user = currentUser(request);
+    const language = request.session.get("language") ?? fastify.env.DEFAULT_LANGUAGE;
 
     for await (const part of parts) {
       const buffer = await part.toBuffer();
@@ -256,6 +267,7 @@ export default async function uploadRoute(fastify: FastifyInstance) {
           emailType?.id ?? null,
           1,
           new Set([stored.fileKey]),
+          language,
         );
 
         results.push({
@@ -279,6 +291,7 @@ export default async function uploadRoute(fastify: FastifyInstance) {
         sizeBytes: stored.sizeBytes,
         mimetype: stored.mimetype,
         suggestion: resolveSuggestion(types, raw),
+        suggestedTitle: suggestedTitle(types, resolveSuggestion(types, raw), language),
       });
     }
 

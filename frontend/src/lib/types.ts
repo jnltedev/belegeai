@@ -58,8 +58,16 @@ export interface DocumentRecord {
   createdAt: string;
   tags: Tag[];
   parent: { id: string; title: string } | null;
+  duplicateOf: DuplicateOf | null;
   children: { id: string; title: string; documentType: { name: string; icon: string; color: string } | null }[];
   pendingChildrenCount: number;
+}
+
+/// The older document a pending one probably repeats.
+export interface DuplicateOf {
+  id: string;
+  title: string;
+  reviewStatus: "pending" | "confirmed";
 }
 
 export interface QueueDocument {
@@ -77,6 +85,7 @@ export interface QueueDocument {
   createdAt: string;
   parentDocumentId: string | null;
   parent: { id: string; title: string; metadata: Record<string, unknown> } | null;
+  duplicateOf: DuplicateOf | null;
   apiKey: { id: string; name: string } | null;
 }
 

@@ -6,6 +6,7 @@ import { NotFoundError } from "../../lib/errors.js";
 import { currentUser } from "../../lib/auth-guard.js";
 import { ensureSenderFromMetadata } from "../../lib/senders.js";
 import { generateAndStoreEmbedding } from "../../lib/embeddings.js";
+import { normalizeMetadataAmounts } from "../../lib/amounts.js";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 
@@ -40,7 +41,8 @@ export default async function updateRoute(fastify: FastifyInstance) {
       throw new NotFoundError("Document not found");
     }
 
-    const { title, documentTypeId, metadata, reviewStatus } = body.data;
+    const { title, documentTypeId, reviewStatus } = body.data;
+    const metadata = body.data.metadata && normalizeMetadataAmounts(body.data.metadata);
     const confirming = reviewStatus === "confirmed" && existing.reviewStatus === "pending";
 
     if (metadata !== undefined) {
@@ -59,7 +61,8 @@ export default async function updateRoute(fastify: FastifyInstance) {
           ...(title !== undefined ? { title } : {}),
           ...(documentTypeId !== undefined ? { documentTypeId } : {}),
           ...(metadata !== undefined ? { metadata } : {}),
-          ...(confirming ? { reviewStatus: "confirmed" as const, pendingAiSuggestion: null } : {}),
+          // Whoever confirms has seen the hint and decided to keep both.
+          ...(confirming ? { reviewStatus: "confirmed" as const, pendingAiSuggestion: null, duplicateOfDocumentId: null } : {}),
         })
         .where(eq(documents.id, existing.id))
         .returning();
