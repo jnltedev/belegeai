@@ -148,6 +148,13 @@
       "when": 1798285501536,
       "tag": "0020_api_key_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798286972347,
+      "tag": "0021_password_protected",
+      "breakpoints": true
     }
   ]
 }

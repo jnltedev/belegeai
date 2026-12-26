@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, Sparkles, Paperclip, Mail, Clock } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { FileTypeBadge } from "@/components/ui/file-type-badge";
+import { PasswordBadge } from "@/components/ui/password-badge";
 import { DocumentDeleteButton } from "@/components/document-delete-button";
 import { DocumentEditButton } from "@/components/document-edit-button";
 import { DocumentTagsEditor } from "@/components/document-tags-editor";
@@ -83,6 +84,7 @@ export default async function DocumentDetailPage({ params }: { params: Promise<{
             <div className="flex items-center gap-2">
               <h1 className="truncate text-lg font-semibold tracking-tight">{document.title}</h1>
               <FileTypeBadge mimetype={document.mimetype} />
+              {document.passwordProtected && <PasswordBadge />}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-3">
               {document.ocrText && (
@@ -117,6 +119,7 @@ export default async function DocumentDetailPage({ params }: { params: Promise<{
             downloadUrl={downloadUrl}
             mimetype={document.mimetype}
             title={document.title}
+            hasText={Boolean(document.ocrText)}
           />
         </Card>
 

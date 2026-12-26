@@ -28,6 +28,10 @@ cd backend  && npm install && npm run db:migrate && npm run dev
 cd frontend && npm install && npm run dev
 ```
 
+The backend calls `qpdf` to open password-protected PDFs. The Docker image
+brings it along; outside of it, install it with your package manager. Nothing
+else needs it.
+
 An AI key is optional. Without one the archive works manually, which is
 enough for most changes.
 

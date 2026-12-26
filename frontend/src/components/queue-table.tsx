@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Mail, Key } from "lucide-react";
+import { Mail, Key, Upload } from "lucide-react";
 import { FileTypeBadge } from "@/components/ui/file-type-badge";
+import { PasswordBadge } from "@/components/ui/password-badge";
 import { getDocTypeStyle } from "@/lib/doc-type";
 import { useTranslation } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/locale";
@@ -14,9 +15,12 @@ function formatDateTime(value: string, locale: Locale) {
   return new Date(value).toLocaleString(DATETIME_LOCALES[locale], { timeZone: "Europe/Berlin" });
 }
 
-function sourceLabel(doc: QueueDocument): { icon: typeof Mail; text: string } {
+function sourceLabel(doc: QueueDocument, t: (key: string) => string): { icon: typeof Mail; text: string } {
   if (doc.source === "api") {
     return { icon: Key, text: doc.apiKey?.name ?? "API" };
+  }
+  if (doc.source === "manual") {
+    return { icon: Upload, text: t("documentDetail.source.manual") };
   }
   const sender = (doc.parent?.metadata.sender as string | undefined) ?? (doc.metadata.sender as string | undefined);
   return { icon: Mail, text: sender ?? "IMAP" };
@@ -41,7 +45,7 @@ export function QueueTable({ documents }: { documents: QueueDocument[] }) {
         <tbody>
           {documents.map((doc) => {
             const { icon: TypeIcon, color } = getDocTypeStyle(doc.documentType);
-            const { icon: SourceIcon, text: sourceText } = sourceLabel(doc);
+            const { icon: SourceIcon, text: sourceText } = sourceLabel(doc, t);
             return (
               <tr
                 key={doc.id}
@@ -62,6 +66,7 @@ export function QueueTable({ documents }: { documents: QueueDocument[] }) {
                           {doc.title}
                         </span>
                         <FileTypeBadge mimetype={doc.mimetype} />
+                        {doc.passwordProtected && <PasswordBadge />}
                       </div>
                     </div>
                   </div>

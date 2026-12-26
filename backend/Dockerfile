@@ -11,6 +11,8 @@ RUN npm run build
 FROM node:20-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# Decrypts password-protected PDFs, see src/lib/pdf-encryption.ts.
+RUN apt-get update && apt-get install -y --no-install-recommends qpdf && rm -rf /var/lib/apt/lists/*
 RUN groupadd -r app && useradd -r -g app app
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev

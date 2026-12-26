@@ -3,6 +3,7 @@ import { BadRequestError } from "../../lib/errors.js";
 import type { DocumentTypeOption, ExtractionSuggestion } from "../../lib/ai/types.js";
 import { parseEmail, isEmailMimetype } from "../../lib/email-ingest/index.js";
 import { ingestFile, MAX_EMAIL_DEPTH } from "../../lib/ingest.js";
+import { isPasswordProtectedPdf } from "../../lib/pdf-encryption.js";
 import { currentUser } from "../../lib/auth-guard.js";
 import { DOCUMENT_MIME_TYPES } from "../../plugins/minio.js";
 import { documentTypes as documentTypesTable, senders, type DocumentTypeField } from "../../db/schema/index.js";
@@ -28,6 +29,10 @@ interface UploadResult {
   /// metadata form: the row already exists, and filling one in would create
   /// a second one for the same file.
   queued?: boolean;
+  /// The PDF needs a password before anything can be read from it. Queued
+  /// files wait in the review queue for it; an email attachment gets its
+  /// password on the document page once it has been saved.
+  passwordProtected?: boolean;
 }
 
 interface AvailableType {
@@ -165,13 +170,17 @@ async function processEmailAttachments(
     if (stored.mimetype.startsWith("image/")) continue;
 
     seen.add(stored.fileKey);
-    const raw = await extractSuggestion(fastify, attachment.buffer, stored.mimetype, types, knownSenders);
+    const passwordProtected = await isPasswordProtectedPdf(attachment.buffer, stored.mimetype);
+    const raw = passwordProtected
+      ? null
+      : await extractSuggestion(fastify, attachment.buffer, stored.mimetype, types, knownSenders);
     results.push({
       fileKey: stored.fileKey,
       originalFilename: attachment.filename,
       sizeBytes: stored.sizeBytes,
       mimetype: stored.mimetype,
       suggestion: resolveSuggestion(types, raw),
+      passwordProtected,
     });
   }
   return results;
@@ -193,6 +202,24 @@ export default async function uploadRoute(fastify: FastifyInstance) {
     for await (const part of parts) {
       const buffer = await part.toBuffer();
       const stored = await fastify.storage.putObjectHashed(buffer, part.filename);
+
+      // Nothing can be suggested before the password is known, so there is no
+      // point in asking for the metadata now. Awaited, unlike below: without
+      // an AI call this is quick, and the row exists when the user follows
+      // the link to the queue.
+      if (await isPasswordProtectedPdf(buffer, stored.mimetype)) {
+        await ingestFile(fastify, buffer, part.filename, "manual", undefined, user.id);
+        results.push({
+          fileKey: stored.fileKey,
+          originalFilename: part.filename,
+          sizeBytes: stored.sizeBytes,
+          mimetype: stored.mimetype,
+          suggestion: null,
+          queued: true,
+          passwordProtected: true,
+        });
+        continue;
+      }
 
       if (defer) {
         // Stored above rather than left entirely to the background job, so an

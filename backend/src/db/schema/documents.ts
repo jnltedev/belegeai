@@ -1,4 +1,4 @@
-import { bigint, date, jsonb, pgEnum, pgTable, text, timestamp, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigint, boolean, date, jsonb, pgEnum, pgTable, text, timestamp, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { users } from "./users.js";
 import { documentTypes } from "./document-types.js";
 import { apiKeys } from "./api-keys.js";
@@ -24,6 +24,11 @@ export const documents = pgTable("documents", {
   // querying MinIO per-document for a backfill.
   fileSizeBytes: bigint("file_size_bytes", { mode: "number" }),
   ocrText: text("ocr_text"),
+  // The stored PDF cannot be opened without a password. Stays true after
+  // somebody has entered it: the original is never replaced by a decrypted
+  // copy, so whoever downloads it still needs the password. Whether its text
+  // has been read is visible from ocrText.
+  passwordProtected: boolean("password_protected").notNull().default(false),
   source: documentSourceEnum("source").notNull().default("manual"),
   // "pending" only for documents auto-created without a human confirming the
   // AI suggestion first (IMAP/API ingestion) - manual uploads go through the

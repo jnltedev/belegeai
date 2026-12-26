@@ -51,6 +51,7 @@ function toPublicDocument(doc: {
   metadata: Record<string, unknown>;
   mimetype: string | null;
   fileSizeBytes: number | null;
+  passwordProtected: boolean;
   createdAt: Date;
   documentType: { name: string } | null;
   documentTags: { tag: { name: string } }[];
@@ -63,8 +64,14 @@ function toPublicDocument(doc: {
     metadata: doc.metadata,
     mimetype: doc.mimetype,
     fileSizeBytes: doc.fileSizeBytes,
+    // Explains a missing text, and that the download needs a password.
+    passwordProtected: doc.passwordProtected,
     createdAt: doc.createdAt,
   };
+}
+
+function toUploadResult(doc: { id: string; title: string; reviewStatus: string; passwordProtected: boolean }) {
+  return { id: doc.id, title: doc.title, reviewStatus: doc.reviewStatus, passwordProtected: doc.passwordProtected };
 }
 
 // Upload, search and download, no admin/management surface. Uploads are
@@ -88,8 +95,8 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
       const { document, attachments } = await ingestFile(fastify, buffer, part.filename, "api", request.apiKeyId);
 
       return reply.code(201).send({
-        document: { id: document.id, title: document.title, reviewStatus: document.reviewStatus },
-        attachments: attachments.map((a) => ({ id: a.id, title: a.title, reviewStatus: a.reviewStatus })),
+        document: toUploadResult(document),
+        attachments: attachments.map(toUploadResult),
       });
     },
   );
@@ -164,7 +171,7 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
 
       const rows = await fastify.db.query.documents.findMany({
         // Without the full text, which can be long: the detail route has it.
-        columns: { id: true, title: true, metadata: true, mimetype: true, fileSizeBytes: true, createdAt: true },
+        columns: { id: true, title: true, metadata: true, mimetype: true, fileSizeBytes: true, passwordProtected: true, createdAt: true },
         where,
         // The id breaks ties, otherwise equally ranked documents could repeat
         // or go missing between pages.

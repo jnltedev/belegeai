@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { and, eq } from "drizzle-orm";
 import { documents, documentTags, documentTypes as documentTypesTable, senders, type DocumentTypeField } from "../db/schema/index.js";
 import type { DocumentTypeOption, ExtractionSuggestion } from "./ai/types.js";
 import { parseEmail, isEmailMimetype } from "./email-ingest/index.js";
@@ -6,6 +7,8 @@ import { detectMimetype } from "../plugins/minio.js";
 import { findOrCreateTag } from "./tags.js";
 import { ensureSenderFromMetadata } from "./senders.js";
 import { generateAndStoreEmbedding } from "./embeddings.js";
+import { isPasswordProtectedPdf } from "./pdf-encryption.js";
+import { extractPdfText } from "./pdf-text.js";
 import { sha256Hex } from "./hash.js";
 import { BadRequestError } from "./errors.js";
 
@@ -148,7 +151,10 @@ export async function ingestFile(
 
   if (!isEmailMimetype(mimetype)) {
     const stored = await fastify.storage.putObjectHashed(buffer, filename);
-    const raw = await extractSuggestion(fastify, buffer, stored.mimetype, types, knownSenders);
+    const passwordProtected = await isPasswordProtectedPdf(buffer, stored.mimetype);
+    const raw = passwordProtected
+      ? null
+      : await extractSuggestion(fastify, buffer, stored.mimetype, types, knownSenders);
     const document = await createPendingDocument(fastify, {
       title: titleFromFilename(filename),
       fileKey: stored.fileKey,
@@ -157,6 +163,7 @@ export async function ingestFile(
       source,
       types,
       raw,
+      passwordProtected,
       apiKeyId,
       uploadedBy,
     });
@@ -340,7 +347,10 @@ async function ingestAttachment(
   if (walk.seenFileKeys.has(fileKey)) return;
 
   const stored = await fastify.storage.putObjectHashed(attachment.buffer, attachment.filename);
-  const raw = await extractSuggestion(fastify, attachment.buffer, stored.mimetype, walk.types, walk.knownSenders);
+  const passwordProtected = await isPasswordProtectedPdf(attachment.buffer, stored.mimetype);
+  const raw = passwordProtected
+    ? null
+    : await extractSuggestion(fastify, attachment.buffer, stored.mimetype, walk.types, walk.knownSenders);
   const document = await createPendingDocument(fastify, {
     title: titleFromFilename(attachment.filename),
     fileKey: stored.fileKey,
@@ -349,6 +359,7 @@ async function ingestAttachment(
     source: walk.source,
     types: walk.types,
     raw,
+    passwordProtected,
     parentDocumentId,
     apiKeyId: walk.apiKeyId,
     uploadedBy: walk.uploadedBy,
@@ -418,6 +429,7 @@ async function createPendingDocument(
     source: IngestSource;
     types: AvailableType[];
     raw: ExtractionSuggestion | null;
+    passwordProtected: boolean;
     parentDocumentId?: string;
     apiKeyId?: string;
     uploadedBy?: string;
@@ -445,6 +457,7 @@ async function createPendingDocument(
         mimetype: opts.mimetype,
         fileSizeBytes: opts.sizeBytes,
         ocrText: opts.raw?.fullText ?? undefined,
+        passwordProtected: opts.passwordProtected,
         source: opts.source,
         reviewStatus: "pending",
         pendingAiSuggestion: (opts.raw as unknown as Record<string, unknown>) ?? null,
@@ -460,4 +473,74 @@ async function createPendingDocument(
 
     return created;
   });
+}
+
+/// Reads a PDF whose password somebody just supplied, and fills in what
+/// ingestion had to leave empty. Resolves to whether any text was found.
+///
+/// The text layer is read locally first, so the document becomes searchable
+/// even when no AI is configured or the call fails. A scan has no such layer
+/// and depends on the AI entirely.
+export async function analyseUnlockedPdf(
+  fastify: FastifyInstance,
+  documentId: string,
+  decrypted: Buffer,
+): Promise<boolean> {
+  // Postgres rejects null characters, which badly encoded PDF fonts produce.
+  const textLayer = (await extractPdfText(decrypted, Number.POSITIVE_INFINITY))?.replaceAll("\0", "") ?? null;
+  await fastify.db
+    .update(documents)
+    .set({ passwordProtected: true, ...(textLayer ? { ocrText: textLayer } : {}) })
+    .where(eq(documents.id, documentId));
+
+  const extract = async (): Promise<boolean> => {
+    const types = await fastify.db.select().from(documentTypesTable);
+    const knownSenders = (await fastify.db.select({ name: senders.name }).from(senders)).map((s) => s.name);
+    const raw = await extractSuggestion(fastify, decrypted, "application/pdf", types, knownSenders);
+    if (raw) await applySuggestion(fastify, documentId, types, raw);
+    void generateAndStoreEmbedding(fastify, documentId);
+    return Boolean(textLayer ?? raw?.fullText);
+  };
+
+  // Same reason as in the upload route: a local model takes minutes, and
+  // nobody should sit in front of a password field for that long.
+  if (fastify.ai.prefersBackgroundExtraction) {
+    void extract().catch((err) => fastify.log.warn({ err, documentId }, "Analysis of an unlocked PDF failed"));
+    return textLayer !== null;
+  }
+  return extract();
+}
+
+/// Type, fields and tags are only written while the document still waits for
+/// review. On a confirmed one they are a human's decision, and entering the
+/// password later must not overwrite it with a guess.
+async function applySuggestion(
+  fastify: FastifyInstance,
+  documentId: string,
+  types: AvailableType[],
+  raw: ExtractionSuggestion,
+): Promise<void> {
+  if (raw.fullText) {
+    await fastify.db.update(documents).set({ ocrText: raw.fullText }).where(eq(documents.id, documentId));
+  }
+
+  const documentTypeId = resolveDocumentTypeId(types, raw);
+  const [pending] = await fastify.db
+    .update(documents)
+    .set({
+      documentTypeId,
+      metadata: metadataFromSuggestion(types, documentTypeId, raw),
+      pendingAiSuggestion: raw as unknown as Record<string, unknown>,
+    })
+    .where(and(eq(documents.id, documentId), eq(documents.reviewStatus, "pending")))
+    .returning({ id: documents.id });
+  if (!pending) return;
+
+  const tagIds = await resolveTagIds(fastify, raw.suggestedTags);
+  if (tagIds.length > 0) {
+    await fastify.db
+      .insert(documentTags)
+      .values(tagIds.map((tagId) => ({ documentId, tagId })))
+      .onConflictDoNothing();
+  }
 }

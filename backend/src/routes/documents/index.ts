@@ -9,6 +9,7 @@ import fileRoute from "./file.js";
 import emailContentRoute from "./email-content.js";
 import deleteRoute from "./delete.js";
 import updateRoute from "./update.js";
+import unlockRoute from "./unlock.js";
 import documentTagsRoutes from "./tags.js";
 
 export default async function documentsRoutes(fastify: FastifyInstance) {
@@ -23,5 +24,6 @@ export default async function documentsRoutes(fastify: FastifyInstance) {
   await fastify.register(emailContentRoute);
   await fastify.register(deleteRoute);
   await fastify.register(updateRoute);
+  await fastify.register(unlockRoute);
   await fastify.register(documentTagsRoutes);
 }

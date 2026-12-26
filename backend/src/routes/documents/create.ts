@@ -4,6 +4,7 @@ import { documents, documentTags, extractionReview } from "../../db/schema/index
 import { currentUser } from "../../lib/auth-guard.js";
 import { ensureSenderFromMetadata } from "../../lib/senders.js";
 import { generateAndStoreEmbedding } from "../../lib/embeddings.js";
+import { isPasswordProtectedPdf } from "../../lib/pdf-encryption.js";
 
 const aiSuggestionSchema = z
   .object({
@@ -58,6 +59,14 @@ export default async function createRoute(fastify: FastifyInstance) {
       await ensureSenderFromMetadata(fastify.db, values.metadata);
     }
 
+    // Checked against the stored file rather than taken from the client. Only
+    // when there is no text: having some proves the file could be read, which
+    // spares fetching it again for practically every upload.
+    const passwordProtected =
+      values.mimetype === "application/pdf" && !aiSuggestion?.fullText
+        ? await isPasswordProtectedPdf(await fastify.storage.getObjectBuffer(values.fileKey), values.mimetype)
+        : false;
+
     const document = await fastify.db.transaction(async (tx) => {
       const [created] = await tx
         .insert(documents)
@@ -69,6 +78,7 @@ export default async function createRoute(fastify: FastifyInstance) {
           mimetype: values.mimetype,
           fileSizeBytes: values.sizeBytes,
           ocrText: aiSuggestion?.fullText ?? undefined,
+          passwordProtected,
           source: "manual",
           reviewStatus,
           // Only carried while pending - it's what the review panel reads to

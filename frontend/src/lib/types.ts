@@ -52,6 +52,7 @@ export interface DocumentRecord {
   fileKey: string;
   mimetype: string | null;
   ocrText: string | null;
+  passwordProtected: boolean;
   source: "manual" | "imap" | "api";
   reviewStatus: "pending" | "confirmed";
   createdAt: string;
@@ -70,7 +71,8 @@ export interface QueueDocument {
   fileKey: string;
   mimetype: string | null;
   ocrText: string | null;
-  source: "imap" | "api";
+  passwordProtected: boolean;
+  source: "manual" | "imap" | "api";
   reviewStatus: "pending";
   createdAt: string;
   parentDocumentId: string | null;

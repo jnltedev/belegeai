@@ -19,6 +19,8 @@ export interface UploadedFile {
   /// instead of analysing it while we waited. A local model takes minutes,
   /// so there is nothing to fill in yet.
   queued?: boolean;
+  /// The PDF needs a password before anything can be read from it.
+  passwordProtected?: boolean;
 }
 
 interface SelectedFile {

@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
-import { ZoomIn, ZoomOut, Download, Printer, ExternalLink, AlertCircle } from "lucide-react";
+import { ZoomIn, ZoomOut, Download, Printer, ExternalLink, AlertCircle, Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
+import { PdfPasswordForm } from "./pdf-password-form";
 import { ToolbarButton, ToolbarDivider } from "./toolbar-button";
 import { useTranslation } from "@/lib/i18n/client";
 
@@ -13,15 +16,20 @@ const PAGE_GAP = 16;
 const CONTAINER_PADDING = 32;
 
 interface PdfViewerProps {
+  documentId: string;
   fileUrl: string;
   downloadUrl: string;
   title: string;
+  hasText: boolean;
+  onUnlocked?: () => void;
 }
 
-type Status = "loading" | "ready" | "error";
+type Status = "loading" | "ready" | "error" | "locked";
+type Analysis = "running" | "noText" | "failed";
 
-export function PdfViewer({ fileUrl, downloadUrl, title }: PdfViewerProps) {
+export function PdfViewer({ documentId, fileUrl, downloadUrl, title, hasText, onUnlocked }: PdfViewerProps) {
   const { t } = useTranslation();
+  const router = useRouter();
   const scrollRef = useRef<HTMLDivElement>(null);
   const printFrameRef = useRef<HTMLIFrameElement>(null);
 
@@ -35,6 +43,10 @@ export function PdfViewer({ fileUrl, downloadUrl, title }: PdfViewerProps) {
   const visibilityRatiosRef = useRef<Map<number, number>>(new Map());
 
   const [status, setStatus] = useState<Status>("loading");
+  // Held in memory only, for as long as the document is open.
+  const [password, setPassword] = useState<string | null>(null);
+  const [wrongPassword, setWrongPassword] = useState(false);
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [visiblePages, setVisiblePages] = useState<Set<number>>(new Set());
@@ -65,6 +77,7 @@ export function PdfViewer({ fileUrl, downloadUrl, title }: PdfViewerProps) {
         // actually rendering them, plus a wall of repeated console warnings.
         const doc = await pdfjsLib.getDocument({
           url: fileUrl,
+          ...(password !== null ? { password } : {}),
           withCredentials: true,
           cMapUrl: "/pdf-cmaps/",
           cMapPacked: true,
@@ -80,8 +93,17 @@ export function PdfViewer({ fileUrl, downloadUrl, title }: PdfViewerProps) {
         setNaturalSize({ width: viewport.width, height: viewport.height });
         setNumPages(doc.numPages);
         setStatus("ready");
-      } catch {
-        if (!cancelled) setStatus("error");
+        // Only now, because opening the file has just proven the password: a
+        // typo is caught here without ever reaching the server.
+        if (password !== null && !hasText) void analyse(password);
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof Error && err.name === "PasswordException") {
+          setWrongPassword(password !== null);
+          setStatus("locked");
+        } else {
+          setStatus("error");
+        }
       }
     })();
 
@@ -92,7 +114,24 @@ export function PdfViewer({ fileUrl, downloadUrl, title }: PdfViewerProps) {
       pdfDocRef.current?.cleanup().catch(() => {});
       pdfDocRef.current = null;
     };
-  }, [fileUrl]);
+    // hasText is left out on purpose: it changes once the analysis is done,
+    // which must not load the file again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileUrl, password]);
+
+  async function analyse(verifiedPassword: string) {
+    setAnalysis("running");
+    try {
+      const { textFound } = await api.post<{ textFound: boolean }>(`/api/documents/${documentId}/unlock`, {
+        password: verifiedPassword,
+      });
+      setAnalysis(textFound ? null : "noText");
+      if (onUnlocked) onUnlocked();
+      else router.refresh();
+    } catch {
+      setAnalysis("failed");
+    }
+  }
 
   // Track available width.
   useEffect(() => {
@@ -229,7 +268,13 @@ export function PdfViewer({ fileUrl, downloadUrl, title }: PdfViewerProps) {
 
           <ToolbarDivider />
 
-          <ToolbarButton label={t("pdfViewer.print")} disabled={status !== "ready"} onClick={handlePrint}>
+          {/* Printing goes through an iframe with the stored file, which would
+              ask for the password again out of sight. */}
+          <ToolbarButton
+            label={t("pdfViewer.print")}
+            disabled={status !== "ready" || password !== null}
+            onClick={handlePrint}
+          >
             <Printer className="h-3.5 w-3.5" strokeWidth={2} />
           </ToolbarButton>
           <a
@@ -251,11 +296,35 @@ export function PdfViewer({ fileUrl, downloadUrl, title }: PdfViewerProps) {
         </div>
       </div>
 
+      {analysis && (
+        <p
+          role="status"
+          className={`flex items-center gap-1.5 border-b border-border bg-surface-2 px-3 py-2 text-xs ${
+            analysis === "failed" ? "text-danger" : "text-muted"
+          }`}
+        >
+          {analysis === "running" && <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />}
+          {t(`pdfPassword.analysis.${analysis}`)}
+        </p>
+      )}
+
       <div ref={scrollRef} className="flex-1 overflow-auto bg-surface-hover">
         {status === "loading" && (
           <div className="flex h-full items-center justify-center p-4">
             <div className="h-[80%] w-[60%] max-w-md animate-pulse rounded-md bg-surface-2" />
           </div>
+        )}
+        {status === "locked" && (
+          <PdfPasswordForm
+            wrongPassword={wrongPassword}
+            willAnalyse={!hasText}
+            downloadUrl={downloadUrl}
+            onSubmit={(value) => {
+              // The same wrong password again would not change the state, and
+              // the form would look dead.
+              if (value !== password) setPassword(value);
+            }}
+          />
         )}
         {status === "error" && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-sm text-muted">

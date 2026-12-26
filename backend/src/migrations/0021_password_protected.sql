@@ -1,0 +1,1 @@
+ALTER TABLE "documents" ADD COLUMN "password_protected" boolean DEFAULT false NOT NULL;

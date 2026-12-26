@@ -78,6 +78,22 @@ export function ReviewPanel({ documentId }: { documentId: string }) {
     }
   }
 
+  // Picks up what the server read from a protected PDF. Anything already typed
+  // by hand wins over the suggestion that arrives afterwards.
+  async function handleUnlocked() {
+    try {
+      const { document: fresh } = await api.get<{ document: DocumentRecord }>(`/api/documents/${documentId}`);
+      setDoc(fresh);
+      setDocumentTypeId((prev) => prev || (fresh.documentTypeId ?? ""));
+      setFieldValues((prev) => ({
+        ...fresh.metadata,
+        ...Object.fromEntries(Object.entries(prev).filter(([, value]) => value !== "" && value != null)),
+      }));
+    } catch {
+      setError(t("reviewPanel.reloadError"));
+    }
+  }
+
   async function handleDiscard() {
     setDiscarding(true);
     try {
@@ -145,6 +161,8 @@ export function ReviewPanel({ documentId }: { documentId: string }) {
             downloadUrl={downloadUrl}
             mimetype={doc.mimetype}
             title={doc.title}
+            hasText={Boolean(doc.ocrText)}
+            onUnlocked={handleUnlocked}
           />
         </Card>
 
@@ -161,7 +179,12 @@ export function ReviewPanel({ documentId }: { documentId: string }) {
           />
 
           <div className="mt-4">
-            <DocumentTagsEditor documentId={doc.id} initialTags={doc.tags} />
+            {/* Keyed by the tags themselves: the editor only reads them once. */}
+            <DocumentTagsEditor
+              key={doc.tags.map((tag) => tag.id).join()}
+              documentId={doc.id}
+              initialTags={doc.tags}
+            />
           </div>
 
           {doc.ocrText && (

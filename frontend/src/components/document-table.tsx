@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { FileTypeBadge } from "@/components/ui/file-type-badge";
+import { PasswordBadge } from "@/components/ui/password-badge";
 import { getDocTypeStyle } from "@/lib/doc-type";
 import { formatFieldValue } from "@/lib/metadata-format";
 import { useTranslation } from "@/lib/i18n/client";
@@ -150,6 +151,7 @@ export function DocumentTable({
                           {doc.title}
                         </span>
                         <FileTypeBadge mimetype={doc.mimetype} />
+                        {doc.passwordProtected && <PasswordBadge />}
                       </div>
                       <div className="truncate text-xs text-muted">{secondary !== "-" ? secondary : "-"}</div>
                     </div>

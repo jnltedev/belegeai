@@ -27,6 +27,7 @@ export interface StoredFile {
 export interface Storage {
   putObjectHashed(buffer: Buffer, originalFilename?: string, knownMimetype?: string): Promise<StoredFile>;
   getObjectStream(fileKey: string): Promise<NodeJS.ReadableStream>;
+  getObjectBuffer(fileKey: string): Promise<Buffer>;
   getObjectContentType(fileKey: string): Promise<string | null>;
   deleteObject(fileKey: string): Promise<void>;
 }
@@ -129,6 +130,13 @@ export default fp(async function minioPlugin(fastify: FastifyInstance) {
 
     async getObjectStream(fileKey: string): Promise<NodeJS.ReadableStream> {
       return client.getObject(env.MINIO_BUCKET, fileKey);
+    },
+
+    async getObjectBuffer(fileKey: string): Promise<Buffer> {
+      const stream = await client.getObject(env.MINIO_BUCKET, fileKey);
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(chunk as Buffer);
+      return Buffer.concat(chunks);
     },
 
     async getObjectContentType(fileKey: string): Promise<string | null> {

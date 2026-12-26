@@ -29,7 +29,8 @@ const RESPONSE_EXAMPLE = `{
   "document": {
     "id": "5f2c...",
     "title": "rechnung",
-    "reviewStatus": "pending"
+    "reviewStatus": "pending",
+    "passwordProtected": false
   },
   "attachments": []
 }`;
@@ -49,6 +50,7 @@ const SEARCH_RESPONSE_EXAMPLE = `{
       "metadata": { "sender": "Telekom", "date": "2026-08-03" },
       "mimetype": "application/pdf",
       "fileSizeBytes": 84213,
+      "passwordProtected": false,
       "createdAt": "2026-08-04T09:12:00.000Z"
     }
   ],
