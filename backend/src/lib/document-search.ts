@@ -14,6 +14,30 @@ function splitWords(query: string): string[] {
   return query.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
+/// Newest first, by the day the document is dated rather than the day it was
+/// filed: after importing a stack of old paper, the import date would present
+/// a January invoice as the latest one.
+///
+/// Which field holds the date differs per document type, so the type's first
+/// date field that has a value counts. Compared as text, which sorts the same
+/// for ISO dates and cannot fail on a day that does not exist. A document is
+/// never treated as newer than its import, otherwise one misread year would
+/// stay at the top forever.
+export function newestFirst(): SQL[] {
+  const filed = sql`to_char(documents.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
+  const dated = sql`(
+    SELECT documents.metadata->>(field.value->>'key')
+      FROM document_types AS dated_type,
+           jsonb_array_elements(dated_type.fields) WITH ORDINALITY AS field(value, position)
+     WHERE dated_type.id = documents.document_type_id
+       AND field.value->>'type' = 'date'
+       AND documents.metadata->>(field.value->>'key') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     ORDER BY field.position
+     LIMIT 1
+  )`;
+  return [sql`least(${dated}, ${filed}) desc`, sql`documents.created_at desc`];
+}
+
 /// Match condition and ranking for a search string against `documents`.
 ///
 /// Full text (recognized text, title, sender) alone misses German compounds:

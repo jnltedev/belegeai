@@ -4,7 +4,7 @@ import { z } from "zod";
 import { documents, documentTags, documentTypes, tags } from "../../db/schema/index.js";
 import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { requireApiKey } from "../../lib/api-auth-guard.js";
-import { buildDocumentSearch } from "../../lib/document-search.js";
+import { buildDocumentSearch, newestFirst } from "../../lib/document-search.js";
 import { ingestFile } from "../../lib/ingest.js";
 import { attachmentDisposition } from "../../lib/mimetype-extension.js";
 import { resolveMimetype } from "../../lib/resolve-mimetype.js";
@@ -32,6 +32,10 @@ const searchSchema = z
     sender: z.string().min(1).optional(),
     addedFrom: z.string().date().optional(),
     addedTo: z.string().date().optional(),
+    // Newest first even with a search string. Every hit already contains all
+    // words, and "the latest invoice from X" is what callers ask for: ranked by
+    // relevance, the latest one can be missing from the first page.
+    sort: z.enum(["newest", "relevance"]).default("newest"),
     page: z.coerce.number().int().min(1).max(100_000).default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
   })
@@ -175,7 +179,7 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
         where,
         // The id breaks ties, otherwise equally ranked documents could repeat
         // or go missing between pages.
-        orderBy: [...(search?.orderBy ?? []), desc(documents.createdAt), desc(documents.id)],
+        orderBy: [...(params.sort === "relevance" && search ? search.orderBy : []), ...newestFirst(), desc(documents.id)],
         limit: pageSize,
         offset: (page - 1) * pageSize,
         with: { documentType: true, documentTags: { with: { tag: true } } },

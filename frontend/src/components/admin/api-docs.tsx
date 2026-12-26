@@ -62,7 +62,7 @@ const SEARCH_RESPONSE_EXAMPLE = `{
 const DOWNLOAD_EXAMPLE = `curl -OJ https://<deine-domain>/api/v1/documents/<id>/file \\
   -H "Authorization: Bearer <dein-api-key>"`;
 
-const SEARCH_PARAMS = ["q", "type", "tag", "sender", "addedFrom", "addedTo", "page", "pageSize"];
+const SEARCH_PARAMS = ["q", "type", "tag", "sender", "addedFrom", "addedTo", "sort", "page", "pageSize"];
 
 function Endpoint({ method, path }: { method: string; path: string }) {
   return (
