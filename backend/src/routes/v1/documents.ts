@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { documents, documentTags, documentTypes, tags } from "../../db/schema/index.js";
 import { BadRequestError, NotFoundError } from "../../lib/errors.js";
@@ -12,6 +12,15 @@ import { resolveMimetype } from "../../lib/resolve-mimetype.js";
 const READ_RATE_LIMIT = { max: 120, timeWindow: "1 minute" };
 
 const paramsSchema = z.object({ id: z.string().uuid() });
+
+// Confirmed documents unless somebody asks for more. What still waits in the
+// import queue carries an unchecked AI guess, so a caller only ever gets it on
+// request, and every document says which of the two it is.
+const statusSchema = z.enum(["confirmed", "pending", "all"]).default("confirmed");
+
+function hasStatus(status: z.infer<typeof statusSchema>): SQL | undefined {
+  return status === "all" ? undefined : eq(documents.reviewStatus, status);
+}
 
 // Filters take names rather than ids: an external caller, a chat assistant in
 // particular, knows "Rechnung" and "Telekom" but has no way to look up ids.
@@ -32,6 +41,14 @@ const searchSchema = z
     sender: z.string().min(1).optional(),
     addedFrom: z.string().date().optional(),
     addedTo: z.string().date().optional(),
+    status: statusSchema,
+    // Hex digest of a file's content. Lets a client ask "is this very file
+    // already there" before it uploads, without sending the file.
+    sha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/i, "Must be 64 hex characters")
+      .transform((value) => value.toLowerCase())
+      .optional(),
     // Newest first even with a search string. Every hit already contains all
     // words, and "the latest invoice from X" is what callers ask for: ranked by
     // relevance, the latest one can be missing from the first page.
@@ -47,6 +64,12 @@ function parseId(params: unknown): string {
   return parsed.data.id;
 }
 
+function parseStatus(query: unknown): z.infer<typeof statusSchema> {
+  const parsed = z.object({ status: statusSchema }).safeParse(query);
+  if (!parsed.success) throw new BadRequestError(`status: ${parsed.error.issues[0].message}`);
+  return parsed.data.status;
+}
+
 // An explicit list of what leaves the instance, so a column added to the
 // table later does not become public API by accident.
 function toPublicDocument(doc: {
@@ -56,6 +79,8 @@ function toPublicDocument(doc: {
   mimetype: string | null;
   fileSizeBytes: number | null;
   passwordProtected: boolean;
+  reviewStatus: string;
+  duplicateOfDocumentId: string | null;
   createdAt: Date;
   documentType: { name: string } | null;
   documentTags: { tag: { name: string } }[];
@@ -70,6 +95,10 @@ function toPublicDocument(doc: {
     fileSizeBytes: doc.fileSizeBytes,
     // Explains a missing text, and that the download needs a password.
     passwordProtected: doc.passwordProtected,
+    // "pending" still waits in the import queue for a human.
+    reviewStatus: doc.reviewStatus,
+    // Only ever set while pending: confirming a document settles the question.
+    duplicateOf: doc.duplicateOfDocumentId,
     createdAt: doc.createdAt,
   };
 }
@@ -94,9 +123,10 @@ function toUploadResult(doc: {
 
 // Upload, search and download, no admin/management surface. Uploads are
 // created with review_status="pending" and a human confirms them via the
-// Import-Warteschlange, same as an IMAP-ingested document. Reading only ever
-// reaches confirmed documents, so an unchecked AI guess is never handed out as
-// if it were part of the archive.
+// Import-Warteschlange, same as an IMAP-ingested document. Reading reaches
+// confirmed documents only, unless the caller asks for the queue with `status`,
+// so an unchecked AI guess is never handed out as if it were part of the
+// archive. Confirming and discarding stay with a human in the app.
 export default async function v1DocumentsRoute(fastify: FastifyInstance) {
   fastify.post(
     "/documents",
@@ -132,7 +162,8 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
       const { page, pageSize } = params;
       const empty = { documents: [], total: 0, page, pageSize };
 
-      const conditions = [eq(documents.reviewStatus, "confirmed")];
+      const conditions: (SQL | undefined)[] = [hasStatus(params.status)];
+      if (params.sha256) conditions.push(eq(documents.fileKey, params.sha256));
 
       // Types and tags are resolved to ids up front instead of in a subquery:
       // drizzle's relational queries rewrite every column in `where` to the
@@ -189,7 +220,17 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
 
       const rows = await fastify.db.query.documents.findMany({
         // Without the full text, which can be long: the detail route has it.
-        columns: { id: true, title: true, metadata: true, mimetype: true, fileSizeBytes: true, passwordProtected: true, createdAt: true },
+        columns: {
+          id: true,
+          title: true,
+          metadata: true,
+          mimetype: true,
+          fileSizeBytes: true,
+          passwordProtected: true,
+          reviewStatus: true,
+          duplicateOfDocumentId: true,
+          createdAt: true,
+        },
         where,
         // The id breaks ties, otherwise equally ranked documents could repeat
         // or go missing between pages.
@@ -207,14 +248,15 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
     "/documents/:id",
     { onRequest: requireApiKey("read"), config: { rateLimit: READ_RATE_LIMIT } },
     async (request, reply) => {
+      const status = parseStatus(request.query);
       const doc = await fastify.db.query.documents.findFirst({
-        where: and(eq(documents.id, parseId(request.params)), eq(documents.reviewStatus, "confirmed")),
+        where: and(eq(documents.id, parseId(request.params)), hasStatus(status)),
         with: {
           documentType: true,
           documentTags: { with: { tag: true } },
           children: {
-            columns: { id: true, title: true },
-            where: (child, { eq: eqOp }) => eqOp(child.reviewStatus, "confirmed"),
+            columns: { id: true, title: true, reviewStatus: true },
+            where: (child, { eq: eqOp }) => (status === "all" ? undefined : eqOp(child.reviewStatus, status)),
           },
         },
       });
@@ -225,7 +267,7 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
         document: {
           ...toPublicDocument({ ...doc, mimetype }),
           text: doc.ocrText,
-          attachments: doc.children.map((child) => ({ id: child.id, title: child.title })),
+          attachments: doc.children.map((child) => ({ id: child.id, title: child.title, reviewStatus: child.reviewStatus })),
         },
       });
     },
@@ -235,8 +277,9 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
     "/documents/:id/file",
     { onRequest: requireApiKey("read"), config: { rateLimit: READ_RATE_LIMIT } },
     async (request, reply) => {
+      const status = parseStatus(request.query);
       const doc = await fastify.db.query.documents.findFirst({
-        where: and(eq(documents.id, parseId(request.params)), eq(documents.reviewStatus, "confirmed")),
+        where: and(eq(documents.id, parseId(request.params)), hasStatus(status)),
       });
       if (!doc) throw new NotFoundError("Document not found");
 

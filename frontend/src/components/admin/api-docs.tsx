@@ -52,6 +52,8 @@ const SEARCH_RESPONSE_EXAMPLE = `{
       "mimetype": "application/pdf",
       "fileSizeBytes": 84213,
       "passwordProtected": false,
+      "reviewStatus": "confirmed",
+      "duplicateOf": null,
       "createdAt": "2026-08-04T09:12:00.000Z"
     }
   ],
@@ -60,10 +62,15 @@ const SEARCH_RESPONSE_EXAMPLE = `{
   "pageSize": 20
 }`;
 
+const QUEUE_EXAMPLE = `curl -G https://<deine-domain>/api/v1/documents \\
+  -H "Authorization: Bearer <dein-api-key>" \\
+  --data-urlencode "status=all" \\
+  --data-urlencode "sha256=$(shasum -a 256 rechnung.pdf | cut -c1-64)"`;
+
 const DOWNLOAD_EXAMPLE = `curl -OJ https://<deine-domain>/api/v1/documents/<id>/file \\
   -H "Authorization: Bearer <dein-api-key>"`;
 
-const SEARCH_PARAMS = ["q", "type", "tag", "sender", "addedFrom", "addedTo", "sort", "page", "pageSize"];
+const SEARCH_PARAMS = ["q", "type", "tag", "sender", "addedFrom", "addedTo", "status", "sha256", "sort", "page", "pageSize"];
 
 function Endpoint({ method, path }: { method: string; path: string }) {
   return (
@@ -123,6 +130,13 @@ export function ApiDocs({ locale }: { locale: Locale }) {
         </dl>
         <CodeBlock>{SEARCH_EXAMPLE}</CodeBlock>
         <CodeBlock>{SEARCH_RESPONSE_EXAMPLE}</CodeBlock>
+      </Section>
+
+      <Section title={t("apiDocs.queue.title")}>
+        <Endpoint method="GET" path="/api/v1/documents?status=pending" />
+        <p>{t("apiDocs.queue.p1")}</p>
+        <p>{t("apiDocs.queue.p2")}</p>
+        <CodeBlock>{QUEUE_EXAMPLE}</CodeBlock>
       </Section>
 
       <Section title={t("apiDocs.detail.title")}>
