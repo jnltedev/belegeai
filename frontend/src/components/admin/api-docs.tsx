@@ -67,6 +67,18 @@ const QUEUE_EXAMPLE = `curl -G https://<deine-domain>/api/v1/documents \\
   --data-urlencode "status=all" \\
   --data-urlencode "sha256=$(shasum -a 256 rechnung.pdf | cut -c1-64)"`;
 
+const CONFIRM_EXAMPLE = `curl -X POST https://<deine-domain>/api/v1/documents/<id>/confirm \\
+  -H "Authorization: Bearer <dein-api-key>"`;
+
+const CONFIRM_RESPONSE_EXAMPLE = `{
+  "document": {
+    "id": "5f2c...",
+    "title": "Telekom August",
+    "reviewStatus": "confirmed"
+  },
+  "alreadyConfirmed": false
+}`;
+
 const DOWNLOAD_EXAMPLE = `curl -OJ https://<deine-domain>/api/v1/documents/<id>/file \\
   -H "Authorization: Bearer <dein-api-key>"`;
 
@@ -137,6 +149,13 @@ export function ApiDocs({ locale }: { locale: Locale }) {
         <p>{t("apiDocs.queue.p1")}</p>
         <p>{t("apiDocs.queue.p2")}</p>
         <CodeBlock>{QUEUE_EXAMPLE}</CodeBlock>
+      </Section>
+
+      <Section title={t("apiDocs.confirm.title")}>
+        <Endpoint method="POST" path="/api/v1/documents/<id>/confirm" />
+        <p>{t("apiDocs.confirm.p1")}</p>
+        <CodeBlock>{CONFIRM_EXAMPLE}</CodeBlock>
+        <CodeBlock>{CONFIRM_RESPONSE_EXAMPLE}</CodeBlock>
       </Section>
 
       <Section title={t("apiDocs.detail.title")}>

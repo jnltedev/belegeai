@@ -119,7 +119,7 @@ export interface AdminStats {
   topTags: { name: string; color: string; count: number }[];
 }
 
-export type ApiKeyScope = "upload" | "read";
+export type ApiKeyScope = "upload" | "read" | "confirm";
 
 export interface ApiKey {
   id: string;

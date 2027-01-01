@@ -174,9 +174,10 @@ admin area shows the one-time link directly so it can be passed on by hand.
 
 ## REST API
 
-Scripts, accounting software or a chat assistant can upload, search and
-download documents. Create a key in the admin area and pick what it may do:
-"Upload", "Search and download", or both. Existing keys stay upload-only.
+Scripts, accounting software or a chat assistant can upload, search, download
+and confirm documents. Create a key in the admin area and pick what it may
+do: "Upload", "Search and download", "Confirm", or several. Existing keys keep
+exactly the permissions they have.
 
 | Request | Permission | What it does |
 | --- | --- | --- |
@@ -184,6 +185,7 @@ download documents. Create a key in the admin area and pick what it may do:
 | `GET /api/v1/documents?q=...` | read | Search recognized text, title and sender. Also filters by `type`, `tag`, `sender`, `addedFrom` and `addedTo`. Newest document date first, or best match first with `sort=relevance`. `status=pending` lists what still waits in the import queue, `status=all` both. `sha256` finds exactly one file by the digest of its content. |
 | `GET /api/v1/documents/<id>` | read | Metadata plus the full recognized text. |
 | `GET /api/v1/documents/<id>/file` | read | Download the original file. |
+| `POST /api/v1/documents/<id>/confirm` | confirm | Release a document from the import queue as it stands, with the suggested title and fields. |
 
 ```bash
 curl -G https://belege.example.com/api/v1/documents \
@@ -193,7 +195,7 @@ curl -G https://belege.example.com/api/v1/documents \
 
 Reading only covers confirmed documents unless `status` asks for the import
 queue, and `reviewStatus` tells the two apart. The same parameter opens the
-text and the file of a waiting document. Confirming or discarding one stays
+text and the file of a waiting document. Correcting or discarding one stays
 in the app. To see before an upload whether a file is already there, ask for
 its digest with `status=all`. A key with read access sees the whole archive,
 so treat it like a password. The full reference is in the admin area under

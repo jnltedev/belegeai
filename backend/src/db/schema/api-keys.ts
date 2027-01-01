@@ -4,7 +4,9 @@ import { users } from "./users.js";
 // "upload" files new documents into the review queue, "read" searches the
 // archive and downloads from it. Separate because they carry very different
 // risk: a leaked upload key is a nuisance, a leaked read key is the archive.
-export const API_KEY_SCOPES = ["upload", "read"] as const;
+// "confirm" releases what waits in that queue, which is otherwise a human's
+// decision, so a key only gets it when somebody picks it on purpose.
+export const API_KEY_SCOPES = ["upload", "read", "confirm"] as const;
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 export const apiKeys = pgTable("api_keys", {

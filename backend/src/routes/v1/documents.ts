@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { documents, documentTags, documentTypes, tags } from "../../db/schema/index.js";
+import { documents, documentTags, documentTypes, extractionReview, tags } from "../../db/schema/index.js";
 import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { requireApiKey } from "../../lib/api-auth-guard.js";
 import { buildDocumentSearch, newestFirst } from "../../lib/document-search.js";
 import { ingestFile } from "../../lib/ingest.js";
+import { ensureSenderFromMetadata } from "../../lib/senders.js";
 import { attachmentDisposition } from "../../lib/mimetype-extension.js";
 import { resolveMimetype } from "../../lib/resolve-mimetype.js";
 
@@ -121,12 +122,13 @@ function toUploadResult(doc: {
   };
 }
 
-// Upload, search and download, no admin/management surface. Uploads are
-// created with review_status="pending" and a human confirms them via the
-// Import-Warteschlange, same as an IMAP-ingested document. Reading reaches
+// Upload, search, download and confirm, no admin/management surface. Uploads are
+// created with review_status="pending" and wait in the Import-Warteschlange,
+// same as an IMAP-ingested document. Reading reaches
 // confirmed documents only, unless the caller asks for the queue with `status`,
 // so an unchecked AI guess is never handed out as if it were part of the
-// archive. Confirming and discarding stay with a human in the app.
+// archive. Releasing a document needs a key somebody gave that permission;
+// correcting and discarding stay with a human in the app.
 export default async function v1DocumentsRoute(fastify: FastifyInstance) {
   fastify.post(
     "/documents",
@@ -269,6 +271,52 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
           text: doc.ocrText,
           attachments: doc.children.map((child) => ({ id: child.id, title: child.title, reviewStatus: child.reviewStatus })),
         },
+      });
+    },
+  );
+
+  // What the app's "Bestätigen" does, for a document that is right as it
+  // stands. Takes no corrections: whoever finds a wrong amount should look at
+  // the document, which is what the review panel is for.
+  fastify.post(
+    "/documents/:id/confirm",
+    { onRequest: requireApiKey("confirm"), config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const id = parseId(request.params);
+      const existing = await fastify.db.query.documents.findFirst({ where: eq(documents.id, id) });
+      if (!existing) throw new NotFoundError("Document not found");
+
+      const row = await fastify.db.transaction(async (tx) => {
+        // Only ever pending -> confirmed, and only once, also when two
+        // requests arrive together or somebody confirms in the app meanwhile.
+        const [confirmed] = await tx
+          .update(documents)
+          .set({ reviewStatus: "confirmed", pendingAiSuggestion: null, duplicateOfDocumentId: null })
+          .where(and(eq(documents.id, id), eq(documents.reviewStatus, "pending")))
+          .returning();
+        if (!confirmed) return null;
+        await tx.insert(extractionReview).values({
+          documentId: id,
+          suggestedJson: existing.pendingAiSuggestion ?? {},
+          confirmedJson: {
+            title: confirmed.title,
+            documentTypeId: confirmed.documentTypeId,
+            metadata: confirmed.metadata,
+            // No user stands behind this one, so the record names the key.
+            confirmedByApiKeyId: request.apiKeyId,
+          },
+          reviewedAt: new Date(),
+        });
+        return confirmed;
+      });
+
+      // The suggested sender becomes a real one only now, see lib/ingest.ts.
+      if (row) await ensureSenderFromMetadata(fastify.db, row.metadata);
+
+      return reply.send({
+        document: { id, title: row?.title ?? existing.title, reviewStatus: "confirmed" },
+        // Asking twice is no error, but a client can tell that it changed nothing.
+        alreadyConfirmed: !row,
       });
     },
   );

@@ -15,7 +15,7 @@ import { useTranslation } from "@/lib/i18n/client";
 import type { Locale } from "@/lib/i18n/locale";
 
 const PAGE_SIZE = 15;
-const SCOPES: ApiKeyScope[] = ["upload", "read"];
+const SCOPES: ApiKeyScope[] = ["upload", "read", "confirm"];
 const DATETIME_LOCALES: Record<Locale, string> = { de: "de-DE", en: "en-US" };
 
 function formatDateTime(value: string | null, locale: Locale) {
