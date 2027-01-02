@@ -14,6 +14,7 @@ export * from "./extraction-review.js";
 export * from "./document-types.js";
 export * from "./imap-settings.js";
 export * from "./api-keys.js";
+export * from "./api-key-reads.js";
 export * from "./senders.js";
 export * from "./document-embeddings.js";
 export * from "./chat-sessions.js";

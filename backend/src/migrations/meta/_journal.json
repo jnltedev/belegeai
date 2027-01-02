@@ -169,6 +169,13 @@
       "when": 1798292551735,
       "tag": "0023_normalize_amounts",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798913878975,
+      "tag": "0024_api_key_reads",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, not, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { documents, documentSourceEnum, documentTags, documentTypes, extractionReview, tags } from "../../db/schema/index.js";
+import { apiKeyReads, documents, documentSourceEnum, documentTags, documentTypes, extractionReview, tags } from "../../db/schema/index.js";
 import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { requireApiKey } from "../../lib/api-auth-guard.js";
 import { buildDocumentSearch, newestFirst } from "../../lib/document-search.js";
@@ -48,6 +48,11 @@ const searchSchema = z
       .union([z.enum(documentSourceEnum.enumValues), z.array(z.enum(documentSourceEnum.enumValues)).max(10)])
       .transform((value) => (Array.isArray(value) ? value : [value]))
       .optional(),
+    // What this key has not marked as read yet, or only what it has.
+    unread: z
+      .enum(["true", "false"])
+      .transform((value) => value === "true")
+      .optional(),
     status: statusSchema,
     // Hex digest of a file's content. Lets a client ask "is this very file
     // already there" before it uploads, without sending the file.
@@ -69,6 +74,24 @@ const searchSchema = z
   })
   .strict();
 
+// Either certain documents or everything there is. The latter is for a client
+// that starts with an archive full of old documents and only wants new ones.
+const markReadSchema = z.union([
+  z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }).strict(),
+  z.object({ all: z.literal(true) }).strict(),
+]);
+
+const markUnreadSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }).strict();
+
+// Written out by name, because drizzle's relational queries rewrite columns in
+// `where` to the root table's alias.
+function isReadBy(apiKeyId: string): SQL {
+  return sql`exists (
+    SELECT 1 FROM api_key_reads AS seen
+     WHERE seen.document_id = documents.id AND seen.api_key_id = ${apiKeyId}
+  )`;
+}
+
 function parseId(params: unknown): string {
   const parsed = paramsSchema.safeParse(params);
   if (!parsed.success) throw new BadRequestError("Invalid document id");
@@ -83,20 +106,23 @@ function parseStatus(query: unknown): z.infer<typeof statusSchema> {
 
 // An explicit list of what leaves the instance, so a column added to the
 // table later does not become public API by accident.
-function toPublicDocument(doc: {
-  id: string;
-  title: string;
-  metadata: Record<string, unknown>;
-  mimetype: string | null;
-  fileSizeBytes: number | null;
-  passwordProtected: boolean;
-  reviewStatus: string;
-  duplicateOfDocumentId: string | null;
-  source: string;
-  createdAt: Date;
-  documentType: { name: string } | null;
-  documentTags: { tag: { name: string } }[];
-}) {
+function toPublicDocument(
+  doc: {
+    id: string;
+    title: string;
+    metadata: Record<string, unknown>;
+    mimetype: string | null;
+    fileSizeBytes: number | null;
+    passwordProtected: boolean;
+    reviewStatus: string;
+    duplicateOfDocumentId: string | null;
+    source: string;
+    createdAt: Date;
+    documentType: { name: string } | null;
+    documentTags: { tag: { name: string } }[];
+  },
+  unread: boolean,
+) {
   return {
     id: doc.id,
     title: doc.title,
@@ -113,6 +139,8 @@ function toPublicDocument(doc: {
     duplicateOf: doc.duplicateOfDocumentId,
     // "manual" was added in the app, "imap" came by mail, "api" from a client.
     source: doc.source,
+    // For the key that asks. Other keys have their own state.
+    unread,
     createdAt: doc.createdAt,
   };
 }
@@ -143,6 +171,15 @@ function toUploadResult(doc: {
 // archive. Releasing a document needs a key somebody gave that permission;
 // correcting and discarding stay with a human in the app.
 export default async function v1DocumentsRoute(fastify: FastifyInstance) {
+  async function readAmong(apiKeyId: string, ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await fastify.db
+      .select({ documentId: apiKeyReads.documentId })
+      .from(apiKeyReads)
+      .where(and(eq(apiKeyReads.apiKeyId, apiKeyId), inArray(apiKeyReads.documentId, ids)));
+    return new Set(rows.map((row) => row.documentId));
+  }
+
   fastify.post(
     "/documents",
     {
@@ -225,6 +262,10 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
       }
 
       if (params.source) conditions.push(inArray(documents.source, params.source));
+      const apiKeyId = request.apiKeyId!;
+      if (params.unread !== undefined) {
+        conditions.push(params.unread ? not(isReadBy(apiKeyId)) : isReadBy(apiKeyId));
+      }
 
       const search = params.q ? buildDocumentSearch(params.q) : null;
       if (search) conditions.push(search.where);
@@ -262,7 +303,17 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
         with: { documentType: true, documentTags: { with: { tag: true } } },
       });
 
-      return reply.send({ documents: rows.map(toPublicDocument), total: count, page, pageSize });
+      const read = await readAmong(
+        apiKeyId,
+        rows.map((row) => row.id),
+      );
+
+      return reply.send({
+        documents: rows.map((row) => toPublicDocument(row, !read.has(row.id))),
+        total: count,
+        page,
+        pageSize,
+      });
     },
   );
 
@@ -285,13 +336,56 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
       if (!doc) throw new NotFoundError("Document not found");
 
       const mimetype = await resolveMimetype(fastify, doc);
+      const read = await readAmong(request.apiKeyId!, [doc.id]);
       return reply.send({
         document: {
-          ...toPublicDocument({ ...doc, mimetype }),
+          ...toPublicDocument({ ...doc, mimetype }, !read.has(doc.id)),
           text: doc.ocrText,
           attachments: doc.children.map((child) => ({ id: child.id, title: child.title, reviewStatus: child.reviewStatus })),
         },
       });
+    },
+  );
+
+  // Marking is a step of its own and never a side effect of reading: a client
+  // that breaks off halfway finds the document unread again. It only changes
+  // what this key gets to see as new, so the permission to read is enough.
+  fastify.post(
+    "/documents/read",
+    { onRequest: requireApiKey("read"), config: { rateLimit: READ_RATE_LIMIT } },
+    async (request, reply) => {
+      const parsed = markReadSchema.safeParse(request.body);
+      if (!parsed.success) throw new BadRequestError('Expected {"ids": [...]} with 1 to 100 document ids, or {"all": true}');
+      const apiKeyId = request.apiKeyId!;
+      const body = parsed.data;
+      // Selected from the documents themselves, so an id that no longer exists
+      // is skipped instead of failing the others.
+      const marked = await fastify.db
+        .insert(apiKeyReads)
+        .select(
+          fastify.db
+            .select({ apiKeyId: sql<string>`${apiKeyId}::uuid`.as("api_key_id"), documentId: documents.id, readAt: sql<Date>`now()`.as("read_at") })
+            .from(documents)
+            .where("ids" in body ? inArray(documents.id, body.ids) : undefined),
+        )
+        .onConflictDoNothing()
+        .returning({ id: apiKeyReads.documentId });
+      // Only what was unread before, so asking twice answers 0.
+      return reply.send({ marked: marked.length });
+    },
+  );
+
+  fastify.post(
+    "/documents/unread",
+    { onRequest: requireApiKey("read"), config: { rateLimit: READ_RATE_LIMIT } },
+    async (request, reply) => {
+      const parsed = markUnreadSchema.safeParse(request.body);
+      if (!parsed.success) throw new BadRequestError('Expected {"ids": [...]} with 1 to 100 document ids');
+      const marked = await fastify.db
+        .delete(apiKeyReads)
+        .where(and(eq(apiKeyReads.apiKeyId, request.apiKeyId!), inArray(apiKeyReads.documentId, parsed.data.ids)))
+        .returning({ id: apiKeyReads.documentId });
+      return reply.send({ marked: marked.length });
     },
   );
 

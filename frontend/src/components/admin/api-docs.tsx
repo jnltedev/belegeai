@@ -55,6 +55,7 @@ const SEARCH_RESPONSE_EXAMPLE = `{
       "reviewStatus": "confirmed",
       "duplicateOf": null,
       "source": "manual",
+      "unread": true,
       "createdAt": "2026-08-04T09:12:00.000Z"
     }
   ],
@@ -63,12 +64,23 @@ const SEARCH_RESPONSE_EXAMPLE = `{
   "pageSize": 20
 }`;
 
-const POLL_EXAMPLE = `curl -G https://<deine-domain>/api/v1/documents \\
+const UNREAD_EXAMPLE = `curl -G https://<deine-domain>/api/v1/documents \\
   -H "Authorization: Bearer <dein-api-key>" \\
+  --data-urlencode "unread=true" \\
   --data-urlencode "status=all" \\
-  --data-urlencode "sort=added" \\
-  --data-urlencode "source=manual" \\
-  --data-urlencode "source=imap"`;
+  --data-urlencode "sort=added"`;
+
+const MARK_READ_EXAMPLE = `curl -X POST https://<deine-domain>/api/v1/documents/read \\
+  -H "Authorization: Bearer <dein-api-key>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"ids": ["<id>"]}'`;
+
+const MARK_ALL_READ_EXAMPLE = `curl -X POST https://<deine-domain>/api/v1/documents/read \\
+  -H "Authorization: Bearer <dein-api-key>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"all": true}'
+
+{ "marked": 1482 }`;
 
 const QUEUE_EXAMPLE = `curl -G https://<deine-domain>/api/v1/documents \\
   -H "Authorization: Bearer <dein-api-key>" \\
@@ -90,7 +102,7 @@ const CONFIRM_RESPONSE_EXAMPLE = `{
 const DOWNLOAD_EXAMPLE = `curl -OJ https://<deine-domain>/api/v1/documents/<id>/file \\
   -H "Authorization: Bearer <dein-api-key>"`;
 
-const SEARCH_PARAMS = ["q", "type", "tag", "sender", "addedFrom", "addedTo", "source", "status", "sha256", "sort", "page", "pageSize"];
+const SEARCH_PARAMS = ["q", "type", "tag", "sender", "addedFrom", "addedTo", "source", "unread", "status", "sha256", "sort", "page", "pageSize"];
 
 function Endpoint({ method, path }: { method: string; path: string }) {
   return (
@@ -150,8 +162,17 @@ export function ApiDocs({ locale }: { locale: Locale }) {
         </dl>
         <CodeBlock>{SEARCH_EXAMPLE}</CodeBlock>
         <CodeBlock>{SEARCH_RESPONSE_EXAMPLE}</CodeBlock>
-        <p className="mt-1">{t("apiDocs.search.poll")}</p>
-        <CodeBlock>{POLL_EXAMPLE}</CodeBlock>
+      </Section>
+
+      <Section title={t("apiDocs.read.title")}>
+        <Endpoint method="POST" path="/api/v1/documents/read" />
+        <p>{t("apiDocs.read.p1")}</p>
+        <CodeBlock>{UNREAD_EXAMPLE}</CodeBlock>
+        <p>{t("apiDocs.read.p2")}</p>
+        <CodeBlock>{MARK_READ_EXAMPLE}</CodeBlock>
+        <p>{t("apiDocs.read.p3")}</p>
+        <CodeBlock>{MARK_ALL_READ_EXAMPLE}</CodeBlock>
+        <p>{t("apiDocs.read.p4")}</p>
       </Section>
 
       <Section title={t("apiDocs.queue.title")}>
