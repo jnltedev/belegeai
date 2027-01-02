@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { documents, documentTags, documentTypes, extractionReview, tags } from "../../db/schema/index.js";
+import { documents, documentSourceEnum, documentTags, documentTypes, extractionReview, tags } from "../../db/schema/index.js";
 import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { requireApiKey } from "../../lib/api-auth-guard.js";
 import { buildDocumentSearch, newestFirst } from "../../lib/document-search.js";
@@ -42,6 +42,12 @@ const searchSchema = z
     sender: z.string().min(1).optional(),
     addedFrom: z.string().date().optional(),
     addedTo: z.string().date().optional(),
+    // How a document got in. Repeatable, any of them will do: a client that
+    // uploads files itself can leave its own uploads out.
+    source: z
+      .union([z.enum(documentSourceEnum.enumValues), z.array(z.enum(documentSourceEnum.enumValues)).max(10)])
+      .transform((value) => (Array.isArray(value) ? value : [value]))
+      .optional(),
     status: statusSchema,
     // Hex digest of a file's content. Lets a client ask "is this very file
     // already there" before it uploads, without sending the file.
@@ -53,7 +59,11 @@ const searchSchema = z
     // Newest first even with a search string. Every hit already contains all
     // words, and "the latest invoice from X" is what callers ask for: ranked by
     // relevance, the latest one can be missing from the first page.
-    sort: z.enum(["newest", "relevance"]).default("newest"),
+    //
+    // "added" goes by the moment of the import instead. Whoever asks regularly
+    // what is new needs that one: a letter scanned today but dated last month
+    // would otherwise turn up somewhere further down.
+    sort: z.enum(["newest", "added", "relevance"]).default("newest"),
     page: z.coerce.number().int().min(1).max(100_000).default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
   })
@@ -82,6 +92,7 @@ function toPublicDocument(doc: {
   passwordProtected: boolean;
   reviewStatus: string;
   duplicateOfDocumentId: string | null;
+  source: string;
   createdAt: Date;
   documentType: { name: string } | null;
   documentTags: { tag: { name: string } }[];
@@ -100,6 +111,8 @@ function toPublicDocument(doc: {
     reviewStatus: doc.reviewStatus,
     // Only ever set while pending: confirming a document settles the question.
     duplicateOf: doc.duplicateOfDocumentId,
+    // "manual" was added in the app, "imap" came by mail, "api" from a client.
+    source: doc.source,
     createdAt: doc.createdAt,
   };
 }
@@ -211,6 +224,8 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
         conditions.push(lt(documents.createdAt, end));
       }
 
+      if (params.source) conditions.push(inArray(documents.source, params.source));
+
       const search = params.q ? buildDocumentSearch(params.q) : null;
       if (search) conditions.push(search.where);
       const where = and(...conditions);
@@ -231,12 +246,17 @@ export default async function v1DocumentsRoute(fastify: FastifyInstance) {
           passwordProtected: true,
           reviewStatus: true,
           duplicateOfDocumentId: true,
+          source: true,
           createdAt: true,
         },
         where,
         // The id breaks ties, otherwise equally ranked documents could repeat
         // or go missing between pages.
-        orderBy: [...(params.sort === "relevance" && search ? search.orderBy : []), ...newestFirst(), desc(documents.id)],
+        orderBy: [
+          ...(params.sort === "relevance" && search ? search.orderBy : []),
+          ...(params.sort === "added" ? [desc(documents.createdAt)] : newestFirst()),
+          desc(documents.id),
+        ],
         limit: pageSize,
         offset: (page - 1) * pageSize,
         with: { documentType: true, documentTags: { with: { tag: true } } },

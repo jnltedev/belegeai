@@ -54,6 +54,7 @@ const SEARCH_RESPONSE_EXAMPLE = `{
       "passwordProtected": false,
       "reviewStatus": "confirmed",
       "duplicateOf": null,
+      "source": "manual",
       "createdAt": "2026-08-04T09:12:00.000Z"
     }
   ],
@@ -61,6 +62,13 @@ const SEARCH_RESPONSE_EXAMPLE = `{
   "page": 1,
   "pageSize": 20
 }`;
+
+const POLL_EXAMPLE = `curl -G https://<deine-domain>/api/v1/documents \\
+  -H "Authorization: Bearer <dein-api-key>" \\
+  --data-urlencode "status=all" \\
+  --data-urlencode "sort=added" \\
+  --data-urlencode "source=manual" \\
+  --data-urlencode "source=imap"`;
 
 const QUEUE_EXAMPLE = `curl -G https://<deine-domain>/api/v1/documents \\
   -H "Authorization: Bearer <dein-api-key>" \\
@@ -82,7 +90,7 @@ const CONFIRM_RESPONSE_EXAMPLE = `{
 const DOWNLOAD_EXAMPLE = `curl -OJ https://<deine-domain>/api/v1/documents/<id>/file \\
   -H "Authorization: Bearer <dein-api-key>"`;
 
-const SEARCH_PARAMS = ["q", "type", "tag", "sender", "addedFrom", "addedTo", "status", "sha256", "sort", "page", "pageSize"];
+const SEARCH_PARAMS = ["q", "type", "tag", "sender", "addedFrom", "addedTo", "source", "status", "sha256", "sort", "page", "pageSize"];
 
 function Endpoint({ method, path }: { method: string; path: string }) {
   return (
@@ -142,6 +150,8 @@ export function ApiDocs({ locale }: { locale: Locale }) {
         </dl>
         <CodeBlock>{SEARCH_EXAMPLE}</CodeBlock>
         <CodeBlock>{SEARCH_RESPONSE_EXAMPLE}</CodeBlock>
+        <p className="mt-1">{t("apiDocs.search.poll")}</p>
+        <CodeBlock>{POLL_EXAMPLE}</CodeBlock>
       </Section>
 
       <Section title={t("apiDocs.queue.title")}>
